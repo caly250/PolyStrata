@@ -5484,10 +5484,15 @@ def openai_chunks(svc: Service, req: dict, ids, thinking, tools, max_new, cancel
     finished = set()                               # ... and the ones whose final tool_call came (#211)
     for kind, x in run if run is not None else svc.run(ids, thinking, tools, max_new, req, cancel, force=force):
         if kind == "ping":
-            # a PP line: the prompt is being read and there is nothing to say yet.  It used to be only the SSE comment;
-            # now it carries the progress when the client asked, and stays the comment when there is nothing to report.
+            # a PP line: the prompt is being read and there is nothing to say yet.
+            # Local patch: an SSE comment is dropped by every OpenAI client, so a long prefill left the
+            # front end silent for tens of seconds.  Send a real (empty) delta instead, so the client
+            # sees the stream moving and can show its own "thinking" indicator.
             pp = prompt_progress(svc) if want_progress else None
-            yield None if pp is None else {**chunk({}), "prompt_progress": pp}
+            if pp is not None:
+                yield {**chunk({}), "prompt_progress": pp}
+            else:
+                yield {**chunk({}), "strata_ping": True}
         elif kind == "mcp":
             c = chunk({})
             c["strata_mcp"] = x
@@ -5610,7 +5615,9 @@ def anthropic_events(svc: Service, req: dict, ids, thinking, tools, max_new, can
     streamed, finished = set(), set()              # calls sent piece by piece; those whose final tool_call came (#211)
     for kind, x in svc.run(ids, thinking, tools, max_new, req, cancel, force=force):
         if kind == "ping":
-            yield None
+            # Local patch: an SSE comment is dropped by every client, so a long prefill left the
+            # front end silent for tens of seconds.  Send a real (empty) ping event instead.
+            yield "ping", {"type": "ping"}
             continue
         if kind == "event":
             ev: Event = x
